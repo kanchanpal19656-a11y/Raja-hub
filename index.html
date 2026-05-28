@@ -1,0 +1,435 @@
+cat << 'EOF' > accounts/views.py
+from django.shortcuts import render, redirect
+from django.http import HttpResponse, JsonResponse
+from django.views.decorators.csrf import csrf_exempt
+import datetime
+import math
+
+ADMIN_PREDICTION = None
+
+@csrf_exempt
+def register_view(request):
+    return HttpResponse('<h2>🎉 Registration Success!</h2>')
+
+@csrf_exempt
+def login_view(request):
+    if request.method == 'POST':
+        request.session['logged_in_user'] = 'RajaPlayer'
+        return redirect('dashboard')
+    return HttpResponse('<h2>Login</h2>')
+
+@csrf_exempt
+def dashboard_view(request):
+    global ADMIN_PREDICTION
+    wallet_balance = 1000.0
+    
+    now = datetime.datetime.now()
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    seconds_since_midnight = (now - midnight).seconds
+    current_round = math.floor(seconds_since_midnight / 30) + 1
+    period_id = int(now.strftime('%Y%m%d') + f"{current_round:04d}")
+    time_left = 30 - (seconds_since_midnight % 30)
+    
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        
+        if action == 'set_admin_color':
+            chosen_color = request.POST.get('target_color')
+            if chosen_color == 'Clear':
+                ADMIN_PREDICTION = None
+                msg = "🔄 गेम दोबारा ऑटोमैटिक मोड पर सेट हो गया है।"
+            else:
+                ADMIN_PREDICTION = chosen_color
+                msg = f"🔥 अगला विनर फिक्स कर दिया गया है: {chosen_color}"
+            return JsonResponse({'status': 'success', 'message': msg, 'current_fixed': str(ADMIN_PREDICTION)})
+
+        elif action == 'lock_bet':
+            bet_amount = float(request.POST.get('amount', 0))
+            return JsonResponse({'status': 'success', 'new_balance': float(wallet_balance - bet_amount)})
+            
+        elif action == 'calculate_result':
+            selected_color = request.POST.get('color')
+            bet_amount = float(request.POST.get('amount', 0))
+            req_period = int(request.POST.get('period', period_id))
+            
+            if ADMIN_PREDICTION is not None:
+                winning_color = ADMIN_PREDICTION
+            else:
+                color_patterns = ['Red', 'Green', 'Red', 'Green', 'Violet', 'Red', 'Green', 'Red', 'Green', 'Violet']
+                winning_color = color_patterns[req_period % 10]
+            
+            winning_num = 7 if winning_color == 'Green' else (5 if winning_color == 'Violet' else 2)
+            is_winner = (selected_color == winning_color)
+            payout = bet_amount * 2 if is_winner else 0
+            new_bal = (wallet_balance + payout) if is_winner else (wallet_balance - bet_amount)
+            
+            ADMIN_PREDICTION = None  
+            next_period_id = req_period + 1
+            
+            return JsonResponse({
+                'status': 'success',
+                'winning_color': winning_color,
+                'winning_num': winning_num,
+                'is_winner': is_winner,
+                'payout': payout,
+                'new_balance': float(new_bal),
+                'period_id': req_period,
+                'next_period_id': next_period_id
+            })
+            
+        elif action == 'deposit_money':
+            dep_amount = float(request.POST.get('amount', 0))
+            utr_no = request.POST.get('utr', '').strip()
+            if not utr_no.isdigit() or len(utr_no) != 12:
+                return JsonResponse({'status': 'error', 'message': '❌ अमान्य UTR!'})
+            return JsonResponse({'status': 'success', 'new_balance': float(wallet_balance + dep_amount), 'message': '🎉 भुगतान सत्यापित!'})
+
+    html_template = '''
+    <html>
+    <head>
+        <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+        <style>
+            body { font-family: 'Segoe UI', Arial, sans-serif; background: #0b0b10; color: #fff; padding: 0; margin: 0; display: flex; justify-content: center; min-height: 100vh; }
+            .container { width: 100%; max-width: 360px; background: #1a1a29; min-height: 100vh; padding: 18px; box-shadow: 0 0 30px rgba(0,0,0,0.8); box-sizing: border-box; display: flex; flex-direction: column; }
+            .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #2a2a3a; padding-bottom: 12px; }
+            .deposit-nav-btn { background: linear-gradient(135deg, #ff9800, #ff5722); color: #fff; border: none; padding: 8px 16px; border-radius: 8px; font-weight: bold; cursor: pointer; font-size: 13px; box-shadow: 0 3px 10px rgba(255,152,0,0.3); }
+            .wallet-box { background: linear-gradient(135deg, #1e3c72, #2a5298); padding: 18px; border-radius: 12px; margin: 15px 0; text-align: center; box-shadow: inset 0 0 10px rgba(255,255,255,0.1); }
+            .timer-box { display: flex; justify-content: space-between; background: #222235; padding: 12px; border-radius: 8px; font-weight: bold; color: #ffeb3b; margin-bottom: 20px; border: 1px solid #33334c; font-size: 13px; }
+            .btn-group { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 20px; }
+            .btn { flex: 1; padding: 12px 5px; border: none; border-radius: 8px; font-size: 15px; font-weight: bold; cursor: pointer; color: white; transition: all 0.2s; }
+            .btn-green { background: #4CAF50; box-shadow: 0 4px 12px rgba(76,175,80,0.3); }
+            .btn-violet { background: #9C27B0; box-shadow: 0 4px 12px rgba(156,39,176,0.3); }
+            .btn-red { background: #F44336; box-shadow: 0 4px 12px rgba(244,67,54,0.3); }
+            .input-field { width: 100%; padding: 12px; box-sizing: border-box; background: #222235; color: #fff; border: 1px solid #3a3a55; border-radius: 8px; font-size: 16px; margin-bottom: 15px; text-align: center; }
+            
+            .section-title { font-size: 14px; font-weight: bold; color: #00bcd4; margin: 25px 0 10px 0; display: flex; align-items: center; gap: 8px; border-left: 4px solid #00bcd4; padding-left: 8px; }
+            .record-table { width: 100%; border-collapse: collapse; background: #222235; border-radius: 8px; overflow: hidden; font-size: 11px; text-align: center; border: 1px solid #2a2a3a; }
+            .record-table th { background: #2a2a45; padding: 10px 4px; color: #aaa; font-weight: 600; }
+            .record-table td { padding: 10px 4px; border-bottom: 1px solid #2a2a3a; }
+            .badge-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: middle; margin-right: 4px; }
+            
+            .pagination-container { display: flex; justify-content: center; align-items: center; gap: 6px; margin: 12px 0 20px 0; }
+            .page-btn { background: #222235; color: #ccc; border: 1px solid #3a3a55; padding: 5px 10px; border-radius: 4px; font-size: 11px; cursor: pointer; transition: all 0.2s; }
+            .page-btn:hover { background: #2a2a45; color: #fff; }
+            .page-btn.active { background: #00bcd4; color: #12121a; font-weight: bold; border-color: #00bcd4; }
+            .page-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+
+            .rules-box { background: #151522; border: 1px solid #252535; border-radius: 8px; padding: 12px; font-size: 12px; color: #bbb; line-height: 1.6; margin-bottom: 20px; }
+            .admin-panel { margin-top: auto; background: linear-gradient(45deg, #251515, #151522); border: 2px dashed #ff3333; border-radius: 12px; padding: 15px; margin-bottom: 30px; }
+            .admin-title { font-size: 13px; font-weight: bold; color: #ff3333; text-align: center; text-transform: uppercase; margin-bottom: 10px; }
+            .admin-btn { padding: 8px 4px; border: none; border-radius: 4px; font-weight: bold; cursor: pointer; color: #fff; font-size: 11px; }
+            
+            .modal-overlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); justify-content: center; align-items: center; z-index: 1000; padding: 20px; }
+            .modal-box { background: #2a2a40; border-radius: 16px; padding: 25px 20px; max-width: 320px; width: 100%; text-align: center; box-sizing: border-box; }
+            .upi-display { background: #1a1a24; border: 1px dashed #ff9800; padding: 8px; font-size: 13px; border-radius: 6px; margin-bottom: 12px; color: #00bcd4; font-weight: bold; text-align: center; }
+            .qr-holder { display: flex; justify-content: center; align-items: center; margin: 15px auto; background: #ffffff; padding: 12px; border-radius: 12px; width: 160px; height: 160px; border: 3px solid #ff9800; }
+            .qr-holder img { width: 100%; height: 100%; display: block; }
+            .dep-timer-header { background: #ff3333; color: #fff; padding: 6px; font-weight: bold; text-align: center; border-radius: 6px; font-size: 14px; margin-bottom: 15px; }
+            .pay-methods { display: flex; gap: 12px; margin-bottom: 20px; }
+            .pay-tab { flex: 1; padding: 12px 10px; border-radius: 10px; border: 2px solid #444; background: #1a1a24; color: #fff; font-weight: bold; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px; }
+            #tab-gpay.active { border-color: #34a853; background: rgba(66, 133, 244, 0.15); }
+            #tab-phonepe.active { border-color: #5f259f; background: rgba(95, 37, 159, 0.25); }
+        </style>
+    </head>
+    <body>
+        <div id="result-modal" class="modal-overlay">
+            <div class="modal-box">
+                <h2 id="modal-title" style="margin:0; font-size:24px;"></h2>
+                <h1 id="modal-amount" style="font-size:30px; margin:10px 0;"></h1>
+                <button style="background:#4CAF50; color:white; padding:12px; border:none; border-radius:6px; width:100%; font-weight:bold; cursor:pointer;" onclick="closeResultModal()">CONTINUE</button>
+            </div>
+        </div>
+
+        <div id="deposit-modal" class="modal-overlay">
+            <div class="modal-box" style="text-align: left; max-height: 90vh; overflow-y: auto;">
+                <div class="dep-timer-header">⏳ समय शेष: <span id="dep-countdown">10:00</span></div>
+                <div class="pay-methods">
+                    <button id="tab-gpay" class="pay-tab active" onclick="switchMethod('Google Pay')"><i class="fab fa-google-pay" style="font-size:24px;"></i> G-Pay</button>
+                    <button id="tab-phonepe" class="pay-tab" onclick="switchMethod('PhonePe')"><i class="fas fa-wallet"></i> PhonePe</button>
+                </div>
+                <input type="number" id="dep-amount" class="input-field" value="500" oninput="updateQRCode()">
+                <div class="qr-holder"><img id="upi-qr-image" src="" alt="UPI QR Code"></div>
+                <div id="upi-id-box" class="upi-display">Kanchanpal19656@okicici</div>
+                <input type="text" id="user-utr" class="input-field" placeholder="12-अंकों का UTR नंबर डालें" maxlength="12">
+                <button onclick="submitDeposit()" style="width:100%; padding:12px; background:#4CAF50; color:white; border:none; border-radius:6px; font-weight:bold; cursor:pointer;">🚀 सत्यापित करें</button>
+                <button onclick="closeDepositModal()" style="width:100%; padding:8px; background:#555; color:white; border:none; border-radius:6px; margin-top:5px; cursor:pointer;">❌ रद्द करें</button>
+            </div>
+        </div>
+
+        <div class="container">
+            <div class="header">
+                <h3 style="margin:0; color:#00bcd4;"><i class="fas fa-crown"></i> RajaGame Pro</h3>
+                <button class="deposit-nav-btn" onclick="openDepositModal()">➕ DEPOSIT</button>
+            </div>
+            <div class="wallet-box">
+                <div style="font-size: 11px; opacity: 0.7; letter-spacing: 0.5px;">AVAILABLE WALLET BALANCE</div>
+                <div style="font-size: 24px; font-weight: bold; margin-top: 5px; color: #00e676;">₹<span id="balance-display">__BALANCE__</span></div>
+            </div>
+            <div class="timer-box">
+                <div><i class="fas fa-gamepad"></i> Period: <span id="period-id">__PERIOD__</span></div>
+                <div><i class="fas fa-clock"></i> Time: <span id="countdown-timer">00:__TIME__</span></div>
+            </div>
+            
+            <div style="font-size:13px; margin-bottom: 10px; color:#aaa; font-weight: 600;">1. Choose Color Strategy:</div>
+            <div class="btn-group">
+                <button id="btn-Green" class="btn btn-green" onclick="selectColor('Green')">Green</button>
+                <button id="btn-Violet" class="btn btn-violet" onclick="selectColor('Violet')">Violet</button>
+                <button id="btn-Red" class="btn btn-red" onclick="selectColor('Red')">Red</button>
+            </div>
+            
+            <div style="font-size:13px; margin-bottom: 10px; color:#aaa; font-weight: 600;">2. Enter Contract Amount (₹):</div>
+            <input type="number" id="bet-amount" class="input-field" value="10" min="10">
+            <button id="place-bet-btn" onclick="lockBet()" style="width:100%; padding:14px; background: linear-gradient(135deg, #ff5722, #e64a19); color:white; border:none; border-radius:10px; font-size:15px; font-weight:bold; cursor:pointer; box-shadow: 0 4px 15px rgba(230,74,25,0.4);">🚀 PLACE BET NOW</button>
+            
+            <div class="section-title"><i class="fas fa-chart-bar"></i> Recent Period Records (Score Ratio)</div>
+            <table class="record-table">
+                <thead>
+                    <tr>
+                        <th>Period ID</th>
+                        <th>Num</th>
+                        <th>Color</th>
+                        <th>Ratio Status</th>
+                    </tr>
+                </thead>
+                <tbody id="record-table-body">
+                    </tbody>
+            </table>
+            
+            <div class="pagination-container" id="pagination-controls">
+                </div>
+
+            <div class="section-title"><i class="fas fa-info-circle"></i> Game Rules & Info</div>
+            <div class="rules-box">
+                • 30 सेकंड का तेज़ गेमिंग राउंड होता है। आखिरी 5 सेकंड में बेट锁 हो जाती है।<br>
+                • सही कलर चुनने पर आपको मिलता है 2 गुना payout!
+            </div>
+
+            <div class="admin-panel">
+                <div class="admin-title">🤫 लाइव गेम कंट्रोलर (Admin Remote)</div>
+                <div style="font-size: 11px; text-align:center; color:#bbb; margin-bottom:10px;">कलर सेट करें:</div>
+                <div style="display:flex; justify-content:space-between; gap:4px;">
+                    <button class="admin-btn" style="background:#4CAF50; flex:1;" onclick="setTargetColor('Green')">Fix Green</button>
+                    <button class="admin-btn" style="background:#9C27B0; flex:1;" onclick="setTargetColor('Violet')">Fix Violet</button>
+                    <button class="admin-btn" style="background:#F44336; flex:1;" onclick="setTargetColor('Red')">Fix Red</button>
+                </div>
+                <button class="admin-btn" style="background:#444; width:100%; margin-top:8px; border: 1px solid #555;" onclick="setTargetColor('Clear')">🔄 Reset to Auto Mode</button>
+                <div id="admin-status-log" style="font-size:12px; color:#ffeb3b; text-align:center; margin-top:8px; font-weight:bold;">मोड: सिस्टम एक्टिव है</div>
+            </div>
+        </div>
+
+        <script>
+            let selectedColor = ''; let currentPeriod = __PERIOD__; let timeLeft = __TIME__; let hasBet = false; let currentBetAmount = 0;
+            let depositTimer; let depositTimeLeft = 600; let selectedMethod = 'Google Pay';
+
+            let currentPage = 1;
+            const rowsPerPage = 5;
+
+            // 🔥 FIX 2: लूप के जरिए एकदम परफेक्ट बिना गैप वाली सीक्वेंस हिस्ट्री जनरेट करना ताकि कोई अंक मिस न दिखे
+            function generatePerfectInitialHistory(startPeriod) {
+                let list = [];
+                let colors = ['Red', 'Green', 'Red', 'Green', 'Violet'];
+                let numbers = [2, 7, 6, 9, 5];
+                for(let i = 1; i <= 15; i++) {
+                    let pId = startPeriod - i;
+                    let idx = pId % 5;
+                    let col = colors[idx];
+                    list.push({
+                        period: pId,
+                        num: numbers[idx],
+                        color: col,
+                        ratio: (91.0 + (pId % 9)).toFixed(1) + "% Win",
+                        badge: col === 'Green' ? '#4CAF50' : (col === 'Violet' ? '#9C27B0' : '#F44336')
+                    });
+                }
+                return list;
+            }
+            
+            let gameHistory = JSON.parse(localStorage.getItem('gameHistory')) || generatePerfectInitialHistory(currentPeriod);
+            // अगर पुराना गलत डेटा सेव हो तो उसे रिफ्रेश कर लें
+            if(gameHistory[0] && gameHistory[0].period >= currentPeriod) {
+                gameHistory = generatePerfectInitialHistory(currentPeriod);
+                localStorage.setItem('gameHistory', JSON.stringify(gameHistory));
+            }
+
+            function renderTable() {
+                let tbody = document.getElementById('record-table-body');
+                if(!tbody) return;
+                tbody.innerHTML = '';
+                
+                let startIndex = (currentPage - 1) * rowsPerPage;
+                let endIndex = startIndex + rowsPerPage;
+                let paginatedItems = gameHistory.slice(startIndex, endIndex);
+
+                paginatedItems.forEach(row => {
+                    let ratioStyle = row.ratio.includes('Win') ? 'color:#4CAF50; font-weight:bold;' : 'color:#ff3333; font-weight:bold;';
+                    let arrow = row.ratio.includes('Win') ? '<i class="fas fa-arrow-up"></i> ' : '<i class="fas fa-arrow-down"></i> ';
+                    
+                    let tr = document.createElement('tr');
+                    tr.innerHTML = `
+                        <td>${row.period}</td>
+                        <td style="font-weight:bold; color:${row.badge};">${row.num}</td>
+                        <td><span class="badge-dot" style="background:${row.badge};"></span>${row.color}</td>
+                        <td style="${ratioStyle}">${arrow}${row.ratio}</td>
+                    `;
+                    tbody.appendChild(tr);
+                });
+                renderControls();
+            }
+
+            function renderControls() {
+                let controlsContainer = document.getElementById('pagination-controls');
+                if(!controlsContainer) return;
+                controlsContainer.innerHTML = '';
+
+                let totalPages = Math.ceil(gameHistory.length / rowsPerPage);
+                if (totalPages <= 1) totalPages = 1;
+
+                let prevBtn = document.createElement('button');
+                prevBtn.className = 'page-btn';
+                prevBtn.innerHTML = '<i class="fas fa-chevron-left"></i>';
+                prevBtn.disabled = (currentPage === 1);
+                prevBtn.onclick = () => { if(currentPage > 1) { currentPage--; renderTable(); } };
+                controlsContainer.appendChild(prevBtn);
+
+                for(let i = 1; i <= totalPages; i++) {
+                    let pageBtn = document.createElement('button');
+                    pageBtn.className = `page-btn ${currentPage === i ? 'active' : ''}`;
+                    pageBtn.innerText = i;
+                    pageBtn.onclick = () => { currentPage = i; renderTable(); };
+                    controlsContainer.appendChild(pageBtn);
+                }
+
+                let nextBtn = document.createElement('button');
+                nextBtn.className = 'page-btn';
+                nextBtn.innerHTML = '<i class="fas fa-chevron-right"></i>';
+                nextBtn.disabled = (currentPage === totalPages);
+                nextBtn.onclick = () => { if(currentPage < totalPages) { currentPage++; renderTable(); } };
+                controlsContainer.appendChild(nextBtn);
+            }
+
+            renderTable();
+
+            let timerInterval;
+            function startTimer() {
+                clearInterval(timerInterval);
+                timerInterval = setInterval(() => {
+                    timeLeft--;
+                    if(timeLeft <= 5 && !hasBet) {
+                        document.getElementById('place-bet-btn').disabled = true;
+                        document.getElementById('place-bet-btn').innerText = '⏳ TIME OVER';
+                    }
+                    if(timeLeft <= 0) {
+                        clearInterval(timerInterval);
+                        document.getElementById('countdown-timer').innerText = '00:00';
+                        fetchResultAndTrigger();
+                    } else {
+                        document.getElementById('countdown-timer').innerText = '00:' + (timeLeft < 10 ? '0' + timeLeft : timeLeft);
+                    }
+                }, 1000);
+            }
+            startTimer();
+
+            function fetchResultAndTrigger() {
+                let xhr = new XMLHttpRequest(); xhr.open('POST', window.location.href, true); xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+                xhr.onload = function() {
+                    if (xhr.status === 200) {
+                        let res = JSON.parse(xhr.responseText);
+                        let colorBadge = res.winning_color === 'Green' ? '#4CAF50' : (res.winning_color === 'Violet' ? '#9C27B0' : '#F44336');
+                        let randomRatio = (Math.random() * (99.8 - 91.0) + 91.0).toFixed(1) + "% Win";
+                        
+                        let newRecord = {
+                            period: res.period_id,
+                            num: res.winning_num,
+                            color: res.winning_color,
+                            ratio: randomRatio,
+                            badge: colorBadge
+                        };
+
+                        gameHistory.unshift(newRecord);
+                        if(gameHistory.length > 300) gameHistory.pop();
+                        localStorage.setItem('gameHistory', JSON.stringify(gameHistory));
+                        
+                        currentPeriod = res.next_period_id;
+                        document.getElementById('period-id').innerText = currentPeriod;
+                        
+                        currentPage = 1;
+                        renderTable();
+
+                        timeLeft = 30;
+                        let checkBet = hasBet;
+                        hasBet = false; selectedColor = ''; currentBetAmount = 0;
+                        document.getElementById('place-bet-btn').disabled = false;
+                        document.getElementById('place-bet-btn').innerText = '🚀 PLACE BET NOW';
+                        document.querySelectorAll('.btn').forEach(b => b.style.opacity = '1.0');
+
+                        if (checkBet) {
+                            document.getElementById('modal-title').innerText = res.is_winner ? "🎉 YOU WIN!" : "❌ YOU LOSE";
+                            document.getElementById('modal-title').style.color = res.is_winner ? "#4CAF50" : "#F44336";
+                            document.getElementById('modal-amount').innerText = "Winner Color: " + res.winning_color;
+                            document.getElementById('result-modal').style.display = "flex";
+                        } else {
+                            startTimer();
+                        }
+                    }
+                };
+                xhr.send('action=calculate_result&color=' + encodeURIComponent(selectedColor) + '&amount=' + encodeURIComponent(currentBetAmount) + '&period=' + currentPeriod);
+            }
+
+            function closeResultModal() { 
+                document.getElementById('result-modal').style.display = "none";
+                startTimer();
+            }
+
+            function setTargetColor(color) {
+                let xhr = new XMLHttpRequest(); xhr.open('POST', window.location.href, true); xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+                xhr.onload = function() { if (xhr.status === 200) { document.getElementById('admin-status-log').innerText = JSON.parse(xhr.responseText).message; } };
+                xhr.send('action=set_admin_color&target_color=' + encodeURIComponent(color));
+            }
+
+            function selectColor(color) { if(hasBet || timeLeft <= 5) return; selectedColor = color; document.querySelectorAll('.btn').forEach(b => b.style.opacity = '0.4'); document.getElementById('btn-' + color).style.opacity = '1.0'; }
+            function lockBet() {
+                let amt = document.getElementById('bet-amount').value;
+                let xhr = new XMLHttpRequest(); xhr.open('POST', window.location.href, true); xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+                xhr.onload = function() { if (xhr.status === 200) { let res = JSON.parse(xhr.responseText); document.getElementById('balance-display').innerText = res.new_balance; hasBet = true; currentBetAmount = amt; } };
+                xhr.send('action=lock_bet&amount=' + encodeURIComponent(amt));
+            }
+
+            function switchMethod(method) {
+                selectedMethod = method; document.getElementById('tab-gpay').classList.remove('active'); document.getElementById('tab-phonepe').classList.remove('active');
+                if(method === 'Google Pay') { document.getElementById('tab-gpay').classList.add('active'); document.getElementById('upi-id-box').innerText = "Kanchanpal19656@okicici"; }
+                else { document.getElementById('tab-phonepe').classList.add('active'); document.getElementById('upi-id-box').innerText = "Kanchanpal19656@ybl"; }
+                updateQRCode();
+            }
+            
+            // 🔥 FIX 1: यहाँ अब हमने गूगल चार्ट्स की सुपर फ़ास्ट API लगा दी है जिससे QR Code तुरंत रेंडर होगा
+            function updateQRCode() {
+                let amt = document.getElementById('dep-amount').value || 0; let upiId = document.getElementById('upi-id-box').innerText;
+                let universalUpiString = "upi://pay?pa=" + encodeURIComponent(upiId) + "&pn=RajaGame&am=" + amt + "&cu=INR";
+                document.getElementById('upi-qr-image').src = "https://chart.googleapis.com/chart?chs=250x250&cht=qr&chl=" + encodeURIComponent(universalUpiString);
+            }
+            
+            function startDepositTimer() {
+                depositTimeLeft = 600; clearInterval(depositTimer);
+                depositTimer = setInterval(() => {
+                    depositTimeLeft--; let mins = Math.floor(depositTimeLeft / 60); let secs = depositTimeLeft % 60;
+                    document.getElementById('dep-countdown').innerText = (mins < 10 ? '0' + mins : mins) + ":" + (secs < 10 ? '0' + secs : secs);
+                    if(depositTimeLeft <= 0) { clearInterval(depositTimer); closeDepositModal(); }
+                }, 1000);
+            }
+            function openDepositModal() { document.getElementById('deposit-modal').style.display = 'flex'; switchMethod('Google Pay'); startDepositTimer(); }
+            function closeDepositModal() { clearInterval(depositTimer); document.getElementById('deposit-modal').style.display = 'none'; }
+            function submitDeposit() {
+                let amt = document.getElementById('dep-amount').value; let utr = document.getElementById('user-utr').value.trim();
+                if(!utr || utr.length != 12) { alert('कृपया 12-अंकों का मान्य UTR दर्ज करें!'); return; }
+                let xhr = new XMLHttpRequest(); xhr.open('POST', window.location.href, true); xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+                xhr.onload = function() { alert(JSON.parse(xhr.responseText).message); closeDepositModal(); };
+                xhr.send('action=deposit_money&amount=' + encodeURIComponent(amt) + '&utr=' + encodeURIComponent(utr) + '&method=' + encodeURIComponent(selectedMethod));
+            }
+        </script>
+    </body>
+    </html>
+    '''
+    html_template = html_template.replace('__BALANCE__', str(wallet_balance)).replace('__PERIOD__', str(period_id)).replace('__TIME__', str(time_left))
+    return HttpResponse(html_template)
+EOF
